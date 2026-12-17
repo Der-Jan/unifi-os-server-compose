@@ -1,0 +1,63 @@
+name: ${COMPOSE_PROJECT_NAME:-unifi-os-server}
+
+services:
+  controller:
+    image: ghcr.io/lemker/unifi-os-server:v2.0.0@sha256:1c0c348bc71238a338c19c096723fdf8f1368fa28eb4aebadca6077551ff229d
+    cgroup: private
+    security_opt:
+      - writable-cgroups=true
+    cap_drop:
+      - NET_ADMIN
+    pids_limit: 65536
+    restart: unless-stopped
+    stop_grace_period: 60s
+    networks:
+      - traefik
+    environment:
+      TZ: ${TZ:-UTC}
+      UOS_SYSTEM_IP: ${UOS_SYSTEM_IP:-${SYSTEM_IP:?Set UOS_SYSTEM_IP or SYSTEM_IP in .env}}
+    extra_hosts:
+      host.docker.internal: host-gateway
+      host.containers.internal: host-gateway
+    volumes:
+      - ./docker/uos6/data:/data
+      - ./docker/uos6/persistent:/persistent
+      - ./docker/uos6/srv:/srv
+      - ./docker/uos6/log:/var/log
+      - ./docker/uos6/rabbitmq-ssl:/etc/rabbitmq/ssl
+    tmpfs:
+      - /run:exec
+      - /run/lock
+      - /tmp:exec
+      - /var/lib/journal
+      - /var/opt/unifi/tmp:size=64m
+    ports:
+      - "${DEVICE_BIND_IP:-${SYSTEM_IP:-0.0.0.0}}:8080:8080/tcp" # Device inform
+      - "${DEVICE_BIND_IP:-${SYSTEM_IP:-0.0.0.0}}:3478:3478/udp" # STUN
+      - "${DEVICE_BIND_IP:-${SYSTEM_IP:-0.0.0.0}}:6789:6789/tcp" # Speed test
+      - "${DEVICE_BIND_IP:-${SYSTEM_IP:-0.0.0.0}}:10001:10002/udp" # Lemker's discovery relay
+      - "${DEVICE_BIND_IP:-${SYSTEM_IP:-0.0.0.0}}:28082:28082/tcp" # Device support files
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-traefik}
+      traefik.http.routers.unifi.rule: "Host(`${UNIFI_HOSTNAME:?Set UNIFI_HOSTNAME in .env}`)"
+      traefik.http.routers.unifi.tls: "true"
+      traefik.http.routers.unifi.service: unifi
+      traefik.http.services.unifi.loadbalancer.server.scheme: https
+      traefik.http.services.unifi.loadbalancer.server.port: "443"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1/api/ping"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik}
